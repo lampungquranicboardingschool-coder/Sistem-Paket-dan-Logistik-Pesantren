@@ -1,0 +1,6 @@
+{
+  "name": "LQBS Package & Logistics",
+  "description": "Sistem Informasi Manajemen Paket Santri dan Logistik Terintegrasi Lampung Qur'anic Boarding School berbasis Neon PostgreSQL.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

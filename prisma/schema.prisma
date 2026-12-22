@@ -1,0 +1,739 @@
+// LQBS Package & Logistics Management System
+// Schema Prisma untuk Neon PostgreSQL
+// Gunakan: npx prisma migrate deploy / npx prisma db push
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// 1. PENGGUNA DAN ORGANISASI
+// ==========================================
+
+model AcademicYear {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  isActive  Boolean  @default(false) @map("is_active")
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("academic_years")
+}
+
+model OrganizationalUnit {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  headName    String?  @map("head_name")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  employees      Employee[]
+  supplyRequests SupplyRequest[]
+  assets         Asset[]
+  users          User[]
+
+  @@map("organizational_units")
+}
+
+model Role {
+  id          String     @id @default(uuid()) @db.Uuid
+  code        String     @unique
+  name        String
+  description String?
+  userRoles   UserRole[]
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  @@map("roles")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  username     String   @unique
+  fullName     String   @map("full_name")
+  passwordHash String   @map("password_hash")
+  phone        String?
+  roleCode     String   @map("role_code")
+  unitId       String?  @map("unit_id") @db.Uuid
+  studentId    String?  @map("student_id") @db.Uuid
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  unit          OrganizationalUnit? @relation(fields: [unitId], references: [id])
+  student       Student?            @relation(fields: [studentId], references: [id])
+  userRoles     UserRole[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([roleCode])
+  @@map("users")
+}
+
+model UserRole {
+  id     String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model SchoolClass {
+  id            String    @id @default(uuid()) @db.Uuid
+  name          String    @unique
+  educationUnit String    @map("education_unit") // SMP IT / SMK IT
+  level         Int
+  homeroom      String?
+  isActive      Boolean   @default(true) @map("is_active")
+  students      Student[]
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("classes")
+}
+
+model Student {
+  id            String   @id @default(uuid()) @db.Uuid
+  nis           String   @unique
+  nisn          String?
+  fullName      String   @map("full_name")
+  gender        String   // L / P
+  educationUnit String   @map("education_unit")
+  classId       String?  @map("class_id") @db.Uuid
+  className     String   @map("class_name")
+  dormitory     String
+  roomNumber    String   @map("room_number")
+  parentName    String   @map("parent_name")
+  parentPhone   String   @map("parent_phone")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  schoolClass SchoolClass? @relation(fields: [classId], references: [id])
+  packages    Package[]
+  users       User[]
+
+  @@index([fullName])
+  @@index([className, dormitory])
+  @@map("students")
+}
+
+model Employee {
+  id        String   @id @default(uuid()) @db.Uuid
+  nip       String   @unique
+  fullName  String   @map("full_name")
+  position  String
+  unitId    String?  @map("unit_id") @db.Uuid
+  phone     String?
+  email     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  unit OrganizationalUnit? @relation(fields: [unitId], references: [id])
+
+  @@map("employees")
+}
+
+// ==========================================
+// 2. MODUL MANAJEMEN PAKET
+// ==========================================
+
+model Courier {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  phone     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  packages          Package[]
+  outboundShipments OutboundShipment[]
+
+  @@map("couriers")
+}
+
+model StorageLocation {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  zone        String
+  capacity    Int      @default(100)
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  packages Package[]
+
+  @@map("storage_locations")
+}
+
+model Package {
+  id                  String    @id @default(uuid()) @db.Uuid
+  packageNumber       String    @unique @map("package_number") // LQBS-PKG-YYYYMMDD-0001
+  qrToken             String    @unique @map("qr_token")
+  trackingNumber      String    @map("tracking_number")
+  courierId           String?   @map("courier_id") @db.Uuid
+  courierName         String    @map("courier_name")
+  deliveryPersonName  String?   @map("delivery_person_name")
+  senderName          String    @map("sender_name")
+  studentId           String?   @map("student_id") @db.Uuid
+  recipientName       String    @map("recipient_name")
+  recipientNis        String    @map("recipient_nis")
+  recipientClass      String    @map("recipient_class")
+  recipientDormitory  String    @map("recipient_dormitory")
+  recipientRoom       String    @map("recipient_room")
+  packageType         String    @map("package_type")
+  size                String
+  weightKg            Decimal?  @map("weight_kg") @db.Decimal(10, 2)
+  itemCount           Int       @default(1) @map("item_count")
+  packagingCondition  String    @map("packaging_condition")
+  photoUrl            String?   @map("photo_url")
+  storageLocationId   String?   @map("storage_location_id") @db.Uuid
+  storageLocationName String?   @map("storage_location_name")
+  status              String    // DITERIMA, MENUNGGU_VERIFIKASI, TERVEFIFIKASI, DISIMPAN, MENUNGGU_PENGAMBILAN, SIAP_DISERAHKAN, SUDAH_DIAMBIL, BERMASALAH, DIKEMBALIKAN, DIBATALKAN
+  workflowStage       String    @map("workflow_stage") // SATPAM_RECEIVED, LOGISTICS_PICKED_UP, LOGISTICS_CONFIRMED, STUDENT_CONFIRMED, COMPLETED
+  securityOfficerName String    @map("security_officer_name")
+  logisticsOfficerName String?  @map("logistics_officer_name")
+  receivedAt          DateTime  @default(now()) @map("received_at")
+  pickedByLogisticsAt DateTime? @map("picked_by_logistics_at")
+  handedToStudentAt   DateTime? @map("handed_to_student_at")
+  studentConfirmedAt  DateTime? @map("student_confirmed_at")
+  studentRating       Int?      @map("student_rating")
+  studentReview       String?   @map("student_review")
+  signatureDataUrl    String?   @map("signature_data_url")
+  notes               String?
+  isEscalated         Boolean   @default(false) @map("is_escalated")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  student         Student?               @relation(fields: [studentId], references: [id])
+  courier         Courier?               @relation(fields: [courierId], references: [id])
+  storageLocation StorageLocation?       @relation(fields: [storageLocationId], references: [id])
+  items           PackageItem[]
+  statusHistory   PackageStatusHistory[]
+  pickup          PackagePickup?
+  complaints      PackageComplaint[]
+
+  @@index([status])
+  @@index([recipientNis])
+  @@index([trackingNumber])
+  @@index([receivedAt])
+  @@map("packages")
+}
+
+model PackageItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  packageId   String  @map("package_id") @db.Uuid
+  name        String
+  quantity    Int     @default(1)
+  notes       String?
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("package_items")
+}
+
+model PackageStatusHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  packageId      String   @map("package_id") @db.Uuid
+  previousStatus String?  @map("previous_status")
+  newStatus      String   @map("new_status")
+  actorName      String   @map("actor_name")
+  actorRole      String   @map("actor_role")
+  notes          String?
+  changedAt      DateTime @default(now()) @map("changed_at")
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@index([packageId, changedAt])
+  @@map("package_status_history")
+}
+
+model PackagePickup {
+  id                String   @id @default(uuid()) @db.Uuid
+  packageId         String   @unique @map("package_id") @db.Uuid
+  recipientName     String   @map("recipient_name")
+  recipientNis      String   @map("recipient_nis")
+  handoverOfficer   String   @map("handover_officer")
+  pickedUpBy        String   @map("picked_up_by")
+  isRepresentative  Boolean  @default(false) @map("is_representative")
+  authorizationNote String?  @map("authorization_note")
+  proofUrl          String?  @map("proof_url")
+  signatureDataUrl  String?  @map("signature_data_url")
+  notes             String?
+  pickedUpAt        DateTime @default(now()) @map("picked_up_at")
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("package_pickups")
+}
+
+model PackageComplaint {
+  id              String    @id @default(uuid()) @db.Uuid
+  packageId       String    @map("package_id") @db.Uuid
+  reporterName    String    @map("reporter_name")
+  reporterRole    String    @map("reporter_role")
+  issueType       String    @map("issue_type") // RUSAK, SALAH_PENERIMA, TIDAK_DITEMUKAN, SEGEL_TERBUKA, LAINNYA
+  description     String
+  evidenceUrl     String?   @map("evidence_url")
+  status          String    @default("TERBUKA") // TERBUKA, DIPROSES, ESKALASI, SELESAI
+  resolutionNotes String?   @map("resolution_notes")
+  resolvedBy      String?   @map("resolved_by")
+  resolvedAt      DateTime? @map("resolved_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("package_complaints")
+}
+
+model OutboundShipment {
+  id             String   @id @default(uuid()) @db.Uuid
+  shipmentNumber String   @unique @map("shipment_number")
+  senderName     String   @map("sender_name")
+  recipientName  String   @map("recipient_name")
+  address        String
+  recipientPhone String   @map("recipient_phone")
+  courierId      String?  @map("courier_id") @db.Uuid
+  courierName    String   @map("courier_name")
+  trackingNumber String?  @map("tracking_number")
+  shipmentType   String   @map("shipment_type")
+  shippingCost   Decimal  @default(0) @map("shipping_cost") @db.Decimal(14, 2)
+  processedBy    String   @map("processed_by")
+  status         String   @default("DRAFT")
+  shippedAt      DateTime @default(now()) @map("shipped_at")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  courier Courier? @relation(fields: [courierId], references: [id])
+
+  @@map("outbound_shipments")
+}
+
+// ==========================================
+// 3. MODUL LOGISTIK, GUDANG, & INVENTARIS
+// ==========================================
+
+model Warehouse {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  location    String
+  managerName String   @map("manager_name")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  staff        WarehouseStaff[]
+  balances     InventoryBalance[]
+  stockOpnames StockOpname[]
+
+  @@map("warehouses")
+}
+
+model WarehouseStaff {
+  id          String @id @default(uuid()) @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  staffName   String @map("staff_name")
+  roleTitle   String @map("role_title")
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@map("warehouse_staff")
+}
+
+model ItemCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String   @unique
+  items     Item[]
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("item_categories")
+}
+
+model Item {
+  id              String    @id @default(uuid()) @db.Uuid
+  code            String    @unique
+  name            String
+  categoryId      String?   @map("category_id") @db.Uuid
+  categoryName    String    @map("category_name")
+  unit            String
+  brand           String?
+  description     String?
+  minimumStock    Decimal   @default(0) @map("minimum_stock") @db.Decimal(14, 2)
+  unitPrice       Decimal   @default(0) @map("unit_price") @db.Decimal(14, 2)
+  condition       String    @default("BAIK")
+  procurementDate DateTime? @map("procurement_date")
+  expiryDate      DateTime? @map("expiry_date")
+  isActive        Boolean   @default(true) @map("is_active")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  category         ItemCategory?              @relation(fields: [categoryId], references: [id])
+  balances         InventoryBalance[]
+  transactionItems InventoryTransactionItem[]
+  requestItems     SupplyRequestItem[]
+  poItems          PurchaseOrderItem[]
+  opnameItems      StockOpnameItem[]
+
+  @@index([categoryName])
+  @@map("items")
+}
+
+model InventoryBalance {
+  id          String   @id @default(uuid()) @db.Uuid
+  warehouseId String   @map("warehouse_id") @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  quantity    Decimal  @default(0) @db.Decimal(14, 2)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  item      Item      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([warehouseId, itemId])
+  @@map("inventory_balances")
+}
+
+model InventoryTransaction {
+  id                String   @id @default(uuid()) @db.Uuid
+  transactionNumber String   @unique @map("transaction_number")
+  type              String   // IN, OUT, TRANSFER, ADJUSTMENT
+  sourceWarehouseId String?  @map("source_warehouse_id") @db.Uuid
+  targetWarehouseId String?  @map("target_warehouse_id") @db.Uuid
+  unitName          String?  @map("unit_name")
+  supplierName      String?  @map("supplier_name")
+  referenceNumber   String?  @map("reference_number")
+  requesterName     String?  @map("requester_name")
+  officerName       String   @map("officer_name")
+  condition         String?
+  notes             String?
+  transactionDate   DateTime @default(now()) @map("transaction_date")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  items InventoryTransactionItem[]
+
+  @@index([type, transactionDate])
+  @@map("inventory_transactions")
+}
+
+model InventoryTransactionItem {
+  id            String  @id @default(uuid()) @db.Uuid
+  transactionId String  @map("transaction_id") @db.Uuid
+  itemId        String  @map("item_id") @db.Uuid
+  quantity      Decimal @db.Decimal(14, 2)
+  unitPrice     Decimal @default(0) @map("unit_price") @db.Decimal(14, 2)
+  notes         String?
+
+  transaction InventoryTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  item        Item                 @relation(fields: [itemId], references: [id])
+
+  @@map("inventory_transaction_items")
+}
+
+model StockOpname {
+  id           String    @id @default(uuid()) @db.Uuid
+  opnameNumber String    @unique @map("opname_number")
+  warehouseId  String    @map("warehouse_id") @db.Uuid
+  opnameDate   DateTime  @map("opname_date")
+  officerName  String    @map("officer_name")
+  verifiedBy   String?   @map("verified_by")
+  status       String    @default("DRAFT") // DRAFT, MENUNGGU_PERSETUJUAN, DISETUJUI
+  notes        String?
+  approvedAt   DateTime? @map("approved_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  warehouse Warehouse         @relation(fields: [warehouseId], references: [id])
+  items     StockOpnameItem[]
+
+  @@map("stock_opnames")
+}
+
+model StockOpnameItem {
+  id            String  @id @default(uuid()) @db.Uuid
+  stockOpnameId String  @map("stock_opname_id") @db.Uuid
+  itemId        String  @map("item_id") @db.Uuid
+  systemQty     Decimal @map("system_qty") @db.Decimal(14, 2)
+  physicalQty   Decimal @map("physical_qty") @db.Decimal(14, 2)
+  difference    Decimal @db.Decimal(14, 2)
+  reason        String?
+
+  stockOpname StockOpname @relation(fields: [stockOpnameId], references: [id], onDelete: Cascade)
+  item        Item        @relation(fields: [itemId], references: [id])
+
+  @@map("stock_opname_items")
+}
+
+// ==========================================
+// 4. PERMINTAAN DAN PENGADAAN
+// ==========================================
+
+model SupplyRequest {
+  id            String    @id @default(uuid()) @db.Uuid
+  requestNumber String    @unique @map("request_number")
+  unitId        String?   @map("unit_id") @db.Uuid
+  unitName      String    @map("unit_name")
+  requesterName String    @map("requester_name")
+  priority      String    @default("NORMAL") // RENDAH, NORMAL, TINGGI, MENDESAK
+  purpose       String
+  neededDate    DateTime  @map("needed_date")
+  status        String    @default("DIAJUKAN")
+  rejectionNote String?   @map("rejection_note")
+  notes         String?
+  requestDate   DateTime  @default(now()) @map("request_date")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  unit      OrganizationalUnit? @relation(fields: [unitId], references: [id])
+  items     SupplyRequestItem[]
+  approvals SupplyApproval[]
+
+  @@index([status, unitName])
+  @@map("supply_requests")
+}
+
+model SupplyRequestItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  requestId    String  @map("request_id") @db.Uuid
+  itemId       String? @map("item_id") @db.Uuid
+  itemName     String  @map("item_name")
+  unit         String
+  requestedQty Decimal @map("requested_qty") @db.Decimal(14, 2)
+  approvedQty  Decimal @default(0) @map("approved_qty") @db.Decimal(14, 2)
+  fulfilledQty Decimal @default(0) @map("fulfilled_qty") @db.Decimal(14, 2)
+
+  request SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  item    Item?         @relation(fields: [itemId], references: [id])
+
+  @@map("supply_request_items")
+}
+
+model SupplyApproval {
+  id           String   @id @default(uuid()) @db.Uuid
+  requestId    String   @map("request_id") @db.Uuid
+  approverName String   @map("approver_name")
+  decision     String   // DISETUJUI, DITOLAK, SEBAGIAN
+  notes        String?
+  decidedAt    DateTime @default(now()) @map("decided_at")
+
+  request SupplyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@map("supply_approvals")
+}
+
+model Supplier {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  address     String
+  contactName String   @map("contact_name")
+  phone       String
+  email       String?
+  notes       String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  purchaseOrders PurchaseOrder[]
+
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id            String   @id @default(uuid()) @db.Uuid
+  poNumber      String   @unique @map("po_number")
+  supplierId    String?  @map("supplier_id") @db.Uuid
+  supplierName  String   @map("supplier_name")
+  orderDate     DateTime @default(now()) @map("order_date")
+  totalAmount   Decimal  @default(0) @map("total_amount") @db.Decimal(14, 2)
+  status        String   @default("DIAJUKAN")
+  paymentStatus String   @default("BELUM_DIBAYAR") @map("payment_status")
+  createdBy     String   @map("created_by")
+  notes         String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  supplier Supplier?           @relation(fields: [supplierId], references: [id])
+  items    PurchaseOrderItem[]
+  receipts GoodsReceipt[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  poId        String  @map("po_id") @db.Uuid
+  itemId      String? @map("item_id") @db.Uuid
+  itemName    String  @map("item_name")
+  unit        String
+  quantity    Decimal @db.Decimal(14, 2)
+  receivedQty Decimal @default(0) @map("received_qty") @db.Decimal(14, 2)
+  unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
+  subtotal    Decimal @db.Decimal(14, 2)
+
+  po   PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  item Item?         @relation(fields: [itemId], references: [id])
+
+  @@map("purchase_order_items")
+}
+
+model GoodsReceipt {
+  id            String   @id @default(uuid()) @db.Uuid
+  receiptNumber String   @unique @map("receipt_number")
+  poId          String   @map("po_id") @db.Uuid
+  warehouseId   String   @map("warehouse_id") @db.Uuid
+  receiverName  String   @map("receiver_name")
+  receivedAt    DateTime @default(now()) @map("received_at")
+  notes         String?
+
+  po    PurchaseOrder      @relation(fields: [poId], references: [id], onDelete: Cascade)
+  items GoodsReceiptItem[]
+
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  receiptId String  @map("receipt_id") @db.Uuid
+  itemName  String  @map("item_name")
+  quantity  Decimal @db.Decimal(14, 2)
+  condition String  @default("BAIK")
+
+  receipt GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+
+  @@map("goods_receipt_items")
+}
+
+// ==========================================
+// 5. MANAJEMEN ASET
+// ==========================================
+
+model Asset {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique
+  name            String
+  category        String
+  brand           String?
+  serialNumber    String?  @map("serial_number")
+  acquisitionYear Int      @map("acquisition_year")
+  acquisitionCost Decimal  @default(0) @map("acquisition_cost") @db.Decimal(14, 2)
+  location        String
+  unitId          String?  @map("unit_id") @db.Uuid
+  unitName        String   @map("unit_name")
+  condition       String   @default("BAIK")
+  status          String   @default("BAIK")
+  photoUrl        String?  @map("photo_url")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  unit         OrganizationalUnit? @relation(fields: [unitId], references: [id])
+  maintenances AssetMaintenance[]
+  transfers    AssetTransfer[]
+
+  @@map("assets")
+}
+
+model AssetMaintenance {
+  id              String   @id @default(uuid()) @db.Uuid
+  assetId         String   @map("asset_id") @db.Uuid
+  maintenanceDate DateTime @map("maintenance_date")
+  description     String
+  cost            Decimal  @default(0) @db.Decimal(14, 2)
+  performedBy     String   @map("performed_by")
+  status          String   @default("SELESAI")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@map("asset_maintenance")
+}
+
+model AssetTransfer {
+  id           String   @id @default(uuid()) @db.Uuid
+  assetId      String   @map("asset_id") @db.Uuid
+  fromLocation String   @map("from_location")
+  toLocation   String   @map("to_location")
+  fromUnit     String   @map("from_unit")
+  toUnit       String   @map("to_unit")
+  movedBy      String   @map("moved_by")
+  reason       String?
+  movedAt      DateTime @default(now()) @map("moved_at")
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@map("asset_transfers")
+}
+
+// ==========================================
+// 6. PENDUKUNG
+// ==========================================
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  roleCode  String?  @map("role_code")
+  category  String   // PAKET, LOGISTIK, SISTEM
+  title     String
+  message   String
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([isRead, createdAt])
+  @@map("notifications")
+}
+
+model SchoolSetting {
+  id                      String   @id @default(uuid()) @db.Uuid
+  schoolName              String   @default("Lampung Qur'anic Boarding School") @map("school_name")
+  academicYear            String   @default("2026/2027") @map("academic_year")
+  maxStorageDays          Int      @default(7) @map("max_storage_days")
+  outboundModuleEnabled   Boolean  @default(true) @map("outbound_module_enabled")
+  inspectionSopText       String   @map("inspection_sop_text")
+  whatsappTemplateReceive String   @map("whatsapp_template_receive")
+  whatsappTemplateDone    String   @map("whatsapp_template_done")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  @@map("school_settings")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid
+  actorName   String   @map("actor_name")
+  actorRole   String   @map("actor_role")
+  action      String
+  entity      String
+  entityId    String?  @map("entity_id")
+  description String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
