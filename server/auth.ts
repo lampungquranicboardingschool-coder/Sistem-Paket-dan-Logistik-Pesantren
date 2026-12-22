@@ -2,14 +2,16 @@ import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type { AuthUser, RoleCode, StoredUser } from '../src/types.ts';
 
-interface SessionRecord {
+interface SessionPayload {
   userId: string;
   roleCode: RoleCode;
-  expiresAt: number;
+  exp: number;
 }
 
-const sessions = new Map<string, SessionRecord>();
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+const revokedTokens = new Set<string>();
 
 // Rate limiting map for login endpoint
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -21,37 +23,70 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
-  const parts = storedHash.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, keyHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const keyBuf = Buffer.from(keyHex, 'hex');
-  if (derived.length !== keyBuf.length) return false;
-  return crypto.timingSafeEqual(derived, keyBuf);
+  try {
+    if (!password || !storedHash || typeof storedHash !== 'string') return false;
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, keyHex] = parts;
+    if (!salt || !keyHex || keyHex.length % 2 !== 0) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  } catch {
+    return false;
+  }
+}
+
+function signPayload(payloadB64: string): string {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(payloadB64).digest('base64url');
 }
 
 export function createSession(user: StoredUser): string {
-  const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, {
+  const payload: SessionPayload = {
     userId: user.id,
     roleCode: user.roleCode,
-    expiresAt: Date.now() + SESSION_TTL_MS,
-  });
-  return token;
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = signPayload(payloadB64);
+  return `${payloadB64}.${sig}`;
 }
 
 export function revokeSession(token: string): void {
-  sessions.delete(token);
+  revokedTokens.add(token);
+  if (revokedTokens.size > 5000) {
+    revokedTokens.clear();
+  }
 }
 
-export function getSession(token: string): SessionRecord | null {
-  const rec = sessions.get(token);
-  if (!rec) return null;
-  if (Date.now() > rec.expiresAt) {
-    sessions.delete(token);
+export function getSession(token: string): { userId: string; roleCode: RoleCode; expiresAt: number } | null {
+  try {
+    if (!token || revokedTokens.has(token)) return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [payloadB64, sig] = parts;
+    if (!payloadB64 || !sig) return null;
+
+    const expectedSig = signPayload(payloadB64);
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as SessionPayload;
+    if (!payload?.userId || !payload?.exp || Date.now() > payload.exp) {
+      return null;
+    }
+    return {
+      userId: payload.userId,
+      roleCode: payload.roleCode,
+      expiresAt: payload.exp,
+    };
+  } catch {
     return null;
   }
-  return rec;
 }
 
 export function sanitizeUser(user: StoredUser): AuthUser {
@@ -66,7 +101,7 @@ export function checkLoginRateLimit(ip: string): boolean {
     loginAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
     return true;
   }
-  if (entry.count >= 25) return false;
+  if (entry.count >= 40) return false;
   entry.count += 1;
   return true;
 }

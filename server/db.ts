@@ -23,6 +23,8 @@ function getPool(): Pool {
       connectionString: process.env.DATABASE_URL,
       ssl: { rejectUnauthorized: true },
       max: 5,
+      connectionTimeoutMillis: 6000,
+      idleTimeoutMillis: 30000,
     });
   }
   return pgPool;
@@ -86,7 +88,12 @@ export async function initDatabase(): Promise<DatabaseState> {
         'SELECT payload FROM lqbs_state_snapshots WHERE key = $1',
         ['main']
       );
-      if (res.rows.length > 0 && res.rows[0].payload) {
+      if (
+        res.rows.length > 0 &&
+        res.rows[0].payload &&
+        Array.isArray(res.rows[0].payload.users) &&
+        res.rows[0].payload.users.length > 0
+      ) {
         memoryState = res.rows[0].payload;
       } else {
         memoryState = createSeedState();

@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { z } from 'zod';
-import { createServer as createViteServer } from 'vite';
 import {
   checkLoginRateLimit,
   createSession,
@@ -188,47 +187,109 @@ async function startServer() {
   await initDatabase();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '6mb' }));
 
   const getUserById = (id: string) => getStateSync().users.find((u) => u.id === id);
   const auth = (roles?: RoleCode[]) => requireAuth(getUserById, roles);
 
+  // Health check
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
   // ==========================================
   // AUTH ROUTES
   // ==========================================
   app.post('/api/auth/login', async (req: Request, res: Response) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkLoginRateLimit(ip)) {
-      res.status(429).json({ error: 'Terlalu banyak percobaan masuk. Coba lagi sebentar.' });
-      return;
-    }
+    try {
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkLoginRateLimit(ip)) {
+        res.status(429).json({ error: 'Terlalu banyak percobaan masuk. Coba lagi sebentar.' });
+        return;
+      }
 
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const rawIdentifier =
+        typeof body.identifier === 'string'
+          ? body.identifier
+          : typeof body.email === 'string'
+          ? body.email
+          : typeof body.username === 'string'
+          ? body.username
+          : '';
+      const rawPassword = typeof body.password === 'string' ? body.password : '';
+
+      const parsed = z
+        .object({
+          identifier: z.string().trim().min(2).max(120),
+          password: z.string().min(1).max(120),
+        })
+        .safeParse({ identifier: rawIdentifier, password: rawPassword });
+
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Email/username dan kata sandi wajib diisi.' });
+        return;
+      }
+
+      const state = await initDatabase();
+      const idLower = parsed.data.identifier.toLowerCase();
+      const user = state.users.find(
+        (u) =>
+          (u.email || '').trim().toLowerCase() === idLower ||
+          (u.username || '').trim().toLowerCase() === idLower
+      );
+
+      if (!user) {
+        res.status(401).json({ error: 'Email/username atau kata sandi tidak sesuai.' });
+        return;
+      }
+
+      if (!user.isActive) {
+        res.status(403).json({ error: 'Akun ini sedang dinonaktifkan. Silakan hubungi Super Admin.' });
+        return;
+      }
+
+      if (!verifyPassword(parsed.data.password, user.passwordHash)) {
+        res.status(401).json({ error: 'Email/username atau kata sandi tidak sesuai.' });
+        return;
+      }
+
+      const token = createSession(user);
+      res.json({ token, user: sanitizeUser(user) });
+    } catch (err) {
+      console.error('Login error:', err);
+      res.status(500).json({ error: 'Terjadi gangguan pada server saat memverifikasi akun. Coba lagi sebentar.' });
+    }
+  });
+
+  app.post('/api/auth/change-password', auth(), async (req: AuthedRequest, res: Response) => {
     const parsed = z
       .object({
-        identifier: z.string().min(2).max(120),
-        password: z.string().min(1).max(120),
+        currentPassword: z.string().min(1).max(120),
+        newPassword: z.string().min(6).max(120),
       })
       .safeParse(req.body);
-
     if (!parsed.success) {
-      res.status(400).json({ error: 'Email/username dan kata sandi wajib diisi.' });
+      res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
       return;
     }
-
-    const idLower = parsed.data.identifier.trim().toLowerCase();
-    const state = getStateSync();
-    const user = state.users.find(
-      (u) => u.email.toLowerCase() === idLower || u.username.toLowerCase() === idLower
-    );
-
-    if (!user || !user.isActive || !verifyPassword(parsed.data.password, user.passwordHash)) {
-      res.status(401).json({ error: 'Email/username atau kata sandi tidak sesuai.' });
-      return;
+    try {
+      const userId = req.currentUser!.id;
+      await mutateState((draft) => {
+        const target = draft.users.find((u) => u.id === userId);
+        if (!target) throw new Error('Akun tidak ditemukan.');
+        if (!verifyPassword(parsed.data.currentPassword, target.passwordHash)) {
+          throw new Error('Kata sandi saat ini tidak sesuai.');
+        }
+        target.passwordHash = hashPassword(parsed.data.newPassword);
+        addAudit(draft, req.currentUser!, 'UBAH_SANDI', 'users', 'Pengguna memperbarui kata sandi akun.', target.id);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengubah kata sandi.' });
     }
-
-    const token = createSession(user);
-    res.json({ token, user: sanitizeUser(user) });
   });
 
   app.post('/api/auth/logout', auth(), (req: AuthedRequest, res: Response) => {
@@ -1941,13 +2002,14 @@ async function startServer() {
     const parsed = z
       .object({
         isActive: z.boolean().optional(),
+        password: z.string().min(6).max(120).optional(),
         roleCode: z
           .enum(['SUPER_ADMIN', 'ADMIN_PAKET', 'SATPAM', 'PETUGAS_LOGISTIK', 'PIMPINAN', 'KEPALA_UNIT', 'SANTRI', 'WALI'])
           .optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Data tidak valid.' });
+      res.status(400).json({ error: 'Data tidak valid (kata sandi baru minimal 6 karakter).' });
       return;
     }
     await mutateState((draft) => {
@@ -1955,6 +2017,10 @@ async function startServer() {
       if (!target) return;
       if (parsed.data.isActive !== undefined) target.isActive = parsed.data.isActive;
       if (parsed.data.roleCode) target.roleCode = parsed.data.roleCode;
+      if (parsed.data.password) {
+        target.passwordHash = hashPassword(parsed.data.password);
+        addAudit(draft, req.currentUser!, 'RESET_SANDI', 'users', `Mereset kata sandi akun ${target.email}.`, target.id);
+      }
     });
     res.json({ ok: true });
   });
@@ -1982,8 +2048,24 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Always return JSON for unknown API routes
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  // Global JSON error handler for malformed payloads / body errors
+  app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      console.error('API error:', err);
+      res.status(400).json({ error: 'Format permintaan tidak valid. Silakan muat ulang halaman dan coba lagi.' });
+      return;
+    }
+    next(err);
+  });
+
   // Frontend middleware / static serving
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

@@ -30,11 +30,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const trimmedId = identifier.trim();
+    if (!trimmedId || !password) {
+      setError('Email/username dan kata sandi wajib diisi.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier: trimmedId, password }),
       });
       setAuthToken(res.token);
       onSuccess(res.user);
@@ -117,7 +122,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
 
           <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             {error && (
-              <div className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              <div role="alert" className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg">
                 {error}
               </div>
             )}
@@ -126,9 +131,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
               <label className="block text-xs font-medium text-slate-700">Email atau Username / NIS</label>
               <input
                 type="text"
+                name="identifier"
+                autoComplete="username"
                 required
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
+                onChange={(e) => {
+                  setIdentifier(e.target.value);
+                  if (error) setError('');
+                }}
                 placeholder="nama@lqbs.sch.id"
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
               />
@@ -139,9 +149,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
               <div className="relative">
                 <input
                   type={showPass ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError('');
+                  }}
                   className="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
                 />
                 <button

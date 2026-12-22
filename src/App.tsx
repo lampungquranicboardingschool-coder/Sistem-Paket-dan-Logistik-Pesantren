@@ -28,7 +28,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { apiRequest, type BootstrapData, setAuthToken } from './lib/api.ts';
+import { ApiError, apiRequest, type BootstrapData, setAuthToken } from './lib/api.ts';
 import { LQBS_LOGO_URL } from './lib/format.ts';
 import { ROLE_LABELS, type AuthUser, type RoleCode } from './types.ts';
 import { LoginView } from './components/LoginView.tsx';
@@ -97,6 +97,11 @@ export default function App() {
       setData(res);
       setUser(res.user);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthToken(null);
+        setUser(null);
+        setData(null);
+      }
       showToast(err instanceof Error ? err.message : 'Gagal memuat data.', 'error');
     } finally {
       setLoading(false);

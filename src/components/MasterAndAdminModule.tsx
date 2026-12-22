@@ -29,6 +29,8 @@ export const MasterAndAdminModule: React.FC<MasterAndAdminProps> = ({ mode, data
   });
   const [userForm, setUserForm] = useState({ email: '', username: '', fullName: '', password: '', roleCode: 'PETUGAS_LOGISTIK' as RoleCode, unitId: units[0]?.id || '', studentId: '' });
   const [settingForm, setSettingForm] = useState({ ...settings });
+  const [resetUserId, setResetUserId] = useState<string | null>(null);
+  const [newPasswordValue, setNewPasswordValue] = useState('');
   const [courierForm, setCourierForm] = useState({ code: '', name: '', phone: '' });
   const [locForm, setLocForm] = useState({ code: '', name: '', zone: 'Ruang Paket Logistik', capacity: '50' });
   const [reportDateFrom, setReportDateFrom] = useState('');
@@ -494,14 +496,65 @@ export const MasterAndAdminModule: React.FC<MasterAndAdminProps> = ({ mode, data
                             <div className="text-[11px] text-slate-500">{u.email}</div>
                           </td>
                           <td className="px-4 py-3">{ROLE_LABELS[u.roleCode]}</td>
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleAction(() => apiRequest(`/api/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !u.isActive }) }), 'Status akun diperbarui.')}
-                              className={`text-xs font-medium cursor-pointer ${u.isActive ? 'text-emerald-700' : 'text-red-700'}`}
-                            >
-                              {u.isActive ? 'Aktif' : 'Nonaktif'}
-                            </button>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {resetUserId === u.id ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <input
+                                  type="password"
+                                  minLength={6}
+                                  placeholder="Sandi baru"
+                                  value={newPasswordValue}
+                                  onChange={(e) => setNewPasswordValue(e.target.value)}
+                                  className="w-28 px-2 py-1 text-[11px] border border-slate-300 rounded"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAction(async () => {
+                                      await apiRequest(`/api/users/${u.id}`, {
+                                        method: 'PATCH',
+                                        body: JSON.stringify({ password: newPasswordValue }),
+                                      });
+                                      setResetUserId(null);
+                                      setNewPasswordValue('');
+                                    }, `Kata sandi ${u.email} berhasil diperbarui.`)
+                                  }
+                                  className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                                >
+                                  Simpan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResetUserId(null);
+                                    setNewPasswordValue('');
+                                  }}
+                                  className="text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResetUserId(u.id);
+                                    setNewPasswordValue('');
+                                  }}
+                                  className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
+                                >
+                                  Reset Sandi
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAction(() => apiRequest(`/api/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !u.isActive }) }), 'Status akun diperbarui.')}
+                                  className={`text-xs font-medium cursor-pointer ${u.isActive ? 'text-emerald-700' : 'text-red-700'}`}
+                                >
+                                  {u.isActive ? 'Aktif' : 'Nonaktif'}
+                                </button>
+                              </>
+                            )}
                           </td>
                         </tr>
                       ))}
